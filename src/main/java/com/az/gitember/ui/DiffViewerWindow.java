@@ -52,6 +52,9 @@ public class DiffViewerWindow extends JFrame {
     private String oldText;
     private String newText;
 
+    private LongLineOptimizer.TruncationResult oldTruncation;
+    private LongLineOptimizer.TruncationResult newTruncation;
+
     // Editable / arbitrary-compare mode
     private boolean editableMode = false;
     private boolean loadingFile  = false;
@@ -363,6 +366,11 @@ public class DiffViewerWindow extends JFrame {
         area.setAntiAliasingEnabled(true);
         area.setLineWrap(false);
         area.setHighlightCurrentLine(false);
+        area.setBracketMatchingEnabled(false);
+        area.setAnimateBracketMatching(false);
+        area.setPaintTabLines(false);
+        area.setMarkOccurrences(false);
+        area.setHyperlinksEnabled(false);
         SyntaxStyleUtil.applyTheme(area);
         area.setFont(SyntaxStyleUtil.monoFont());  // after theme so settings font size is applied
         return area;
@@ -577,32 +585,83 @@ public class DiffViewerWindow extends JFrame {
         oldText = normalizeLF(oldText);
         newText = normalizeLF(newText);
 
-        // Compute diff using JGit HISTOGRAM algorithm
+        // --- Long-line virtualization ---
+        // Compute diff on FULL text so line numbers line up,
+        // but display TRUNCATED text in the editors for performance.
+        if (!editableMode) {
+            oldTruncation = LongLineOptimizer.truncateLongLines(oldText);
+            newTruncation = LongLineOptimizer.truncateLongLines(newText);
+        } else {
+            // In editable mode we don't truncate because the user is editing;
+            // just record metadata for size-based optimizations.
+            oldTruncation = LongLineOptimizer.truncateLongLines(oldText);
+            newTruncation = LongLineOptimizer.truncateLongLines(newText);
+        }
+
+        // Compute diff using JGit HISTOGRAM algorithm on the FULL texts
         RawText oldRaw = new RawText(oldText.getBytes(StandardCharsets.UTF_8));
         RawText newRaw = new RawText(newText.getBytes(StandardCharsets.UTF_8));
         DiffAlgorithm algorithm = DiffAlgorithm.getAlgorithm(DiffAlgorithm.SupportedAlgorithm.HISTOGRAM);
         editList = algorithm.diff(RawTextComparator.WS_IGNORE_ALL, oldRaw, newRaw);
 
-        // Feed the overview minimap
+        // Feed the overview minimap (uses full lines so line counts match)
         overviewPanel.setData(editList, oldText.split("\n", -1), newText.split("\n", -1));
         SwingUtilities.invokeLater(this::updateOverviewViewport);
 
         if (!editableMode) {
-            // Non-editable: push the loaded text into the panes
-            oldPane.setText(oldText);
+            // Non-editable: push the (possibly truncated) display text into panes,
+            // and apply size-based rendering optimizations.
+            LongLineOptimizer.applyOptimizations(oldPane, oldTruncation);
+            LongLineOptimizer.applyOptimizations(newPane, newTruncation);
+            // Re-apply syntax style only if highlighting was not disabled by optimizer
+            if (!oldTruncation.disableHighlighting) {
+                oldPane.setSyntaxEditingStyle(SyntaxStyleUtil.getSyntaxStyle(fileName));
+            }
+            if (!newTruncation.disableHighlighting) {
+                newPane.setSyntaxEditingStyle(SyntaxStyleUtil.getSyntaxStyle(fileName));
+            }
+            // Re-apply theme and font (setText can reset some RSyntaxTextArea internals)
+            SyntaxStyleUtil.applyTheme(oldPane);
+            SyntaxStyleUtil.applyTheme(newPane);
+            oldPane.setFont(SyntaxStyleUtil.monoFont());
+            newPane.setFont(SyntaxStyleUtil.monoFont());
             oldPane.setCaretPosition(0);
-            newPane.setText(newText);
             newPane.setCaretPosition(0);
+        } else {
+            // Editable mode: apply only size-based optimizations (not truncation)
+            if (oldTruncation.disableHighlighting) {
+                oldPane.setSyntaxEditingStyle(RSyntaxTextArea.SYNTAX_STYLE_NONE);
+            }
+            if (newTruncation.disableHighlighting) {
+                newPane.setSyntaxEditingStyle(RSyntaxTextArea.SYNTAX_STYLE_NONE);
+            }
+            if (oldTruncation.disableAntiAliasing) {
+                oldPane.setAntiAliasingEnabled(false);
+            }
+            if (newTruncation.disableAntiAliasing) {
+                newPane.setAntiAliasingEnabled(false);
+            }
         }
 
-        // Apply diff line highlights
+        // Apply diff line highlights (line indices are identical between
+        // full and truncated text because we only shorten lines, never
+        // add or remove lines)
         applyLineHighlights(oldPane, editList, true);
         applyLineHighlights(newPane, editList, false);
 
         // Update navigation
         currentDiff = -1;
         updateNavState();
-        diffInfoLabel.setText(editList.size() + " difference" + (editList.size() != 1 ? "s" : ""));
+        StringBuilder infoSb = new StringBuilder();
+        infoSb.append(editList.size()).append(" difference").append(editList.size() != 1 ? "s" : "");
+        if (oldTruncation.truncatedLineCount > 0 || newTruncation.truncatedLineCount > 0) {
+            int total = oldTruncation.truncatedLineCount + newTruncation.truncatedLineCount;
+            infoSb.append("  •  ").append(total).append(" long line").append(total != 1 ? "s" : "").append(" truncated");
+        }
+        if (oldTruncation.disableHighlighting || newTruncation.disableHighlighting) {
+            infoSb.append("  •  syntax highlighting disabled (large file)");
+        }
+        diffInfoLabel.setText(infoSb.toString());
 
         // Repaint center connector panel
         centerPanel.repaint();

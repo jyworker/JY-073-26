@@ -31,6 +31,7 @@ public class FileViewerWindow extends JFrame {
     private final RTextScrollPane scrollPane;
     private final String suggestedFileName;
     private final SearchBar searchBar;
+    private final String fullContent;
 
     // Blame components
     private final JToggleButton annotateBtn = new JToggleButton("Annotate");
@@ -55,9 +56,11 @@ public class FileViewerWindow extends JFrame {
         setIconImages(Util.appIcons());
 
         this.suggestedFileName = fileName;
+        this.fullContent = content;
 
         // ── Main text area ────────────────────────────────────────────────
-        textArea = new RSyntaxTextArea(content);
+        LongLineOptimizer.TruncationResult trunc = LongLineOptimizer.truncateLongLines(content);
+        textArea = new RSyntaxTextArea();
         textArea.setEditable(false);
         textArea.setSyntaxEditingStyle(SyntaxStyleUtil.getSyntaxStyle(fileName));
         textArea.setCodeFoldingEnabled(false);
@@ -65,8 +68,17 @@ public class FileViewerWindow extends JFrame {
         textArea.setCaretPosition(0);
         textArea.setBracketMatchingEnabled(false);
         textArea.setAnimateBracketMatching(false);
+        textArea.setPaintTabLines(false);
+        textArea.setMarkOccurrences(false);
+        textArea.setHyperlinksEnabled(false);
+
+        LongLineOptimizer.applyOptimizations(textArea, trunc);
+        if (!trunc.disableHighlighting) {
+            textArea.setSyntaxEditingStyle(SyntaxStyleUtil.getSyntaxStyle(fileName));
+        }
         SyntaxStyleUtil.applyTheme(textArea);
         textArea.setFont(SyntaxStyleUtil.monoFont());  // after theme so settings font size is applied
+        textArea.setCaretPosition(0);
 
         scrollPane = new RTextScrollPane(textArea);
         scrollPane.setFoldIndicatorEnabled(false);
@@ -310,7 +322,7 @@ public class FileViewerWindow extends JFrame {
 
         try {
             Files.writeString(chooser.getSelectedFile().toPath(),
-                    textArea.getText(), StandardCharsets.UTF_8);
+                    fullContent != null ? fullContent : textArea.getText(), StandardCharsets.UTF_8);
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this,
                     "Cannot save file:\n" + ex.getMessage(),

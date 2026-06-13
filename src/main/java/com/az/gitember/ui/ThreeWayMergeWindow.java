@@ -253,10 +253,35 @@ public class ThreeWayMergeWindow extends JFrame {
         resultPane = createEditor(syntaxStyle, true);
         theirsPane = createEditor(syntaxStyle, false);
 
-        oursPane.setText(oursFullText);
+        // Apply long-line virtualization for the read-only OURS / THEIRS panes.
+        // The RESULT pane is editable so we only apply size-based optimizations.
+        LongLineOptimizer.TruncationResult oursTrunc = LongLineOptimizer.truncateLongLines(oursFullText);
+        LongLineOptimizer.TruncationResult theirsTrunc = LongLineOptimizer.truncateLongLines(theirsFullText);
+        LongLineOptimizer.TruncationResult resultTrunc = LongLineOptimizer.truncateLongLines(initialResult);
+
+        LongLineOptimizer.applyOptimizations(oursPane, oursTrunc);
+        LongLineOptimizer.applyOptimizations(theirsPane, theirsTrunc);
+        // Result (editable): apply size-based optimisations only, keep full text
         resultPane.setText(initialResult);
         resultPane.setCaretPosition(0);
-        theirsPane.setText(theirsFullText);
+        if (resultTrunc.disableHighlighting) {
+            resultPane.setSyntaxEditingStyle(RSyntaxTextArea.SYNTAX_STYLE_NONE);
+        }
+        if (resultTrunc.disableAntiAliasing) {
+            resultPane.setAntiAliasingEnabled(false);
+        }
+
+        // Re-apply styles on top of optimisations (where not disabled)
+        if (!oursTrunc.disableHighlighting)   oursPane.setSyntaxEditingStyle(syntaxStyle);
+        if (!theirsTrunc.disableHighlighting) theirsPane.setSyntaxEditingStyle(syntaxStyle);
+        SyntaxStyleUtil.applyTheme(oursPane);
+        SyntaxStyleUtil.applyTheme(resultPane);
+        SyntaxStyleUtil.applyTheme(theirsPane);
+        oursPane.setFont(SyntaxStyleUtil.monoFont());
+        resultPane.setFont(SyntaxStyleUtil.monoFont());
+        theirsPane.setFont(SyntaxStyleUtil.monoFont());
+        oursPane.setCaretPosition(0);
+        theirsPane.setCaretPosition(0);
 
         oursScroll   = new RTextScrollPane(oursPane);
         resultScroll = new RTextScrollPane(resultPane);
@@ -301,6 +326,11 @@ public class ThreeWayMergeWindow extends JFrame {
         area.setAntiAliasingEnabled(true);
         area.setLineWrap(false);
         area.setHighlightCurrentLine(editable);
+        area.setBracketMatchingEnabled(false);
+        area.setAnimateBracketMatching(false);
+        area.setPaintTabLines(false);
+        area.setMarkOccurrences(false);
+        area.setHyperlinksEnabled(false);
         SyntaxStyleUtil.applyTheme(area);
         area.setFont(SyntaxStyleUtil.monoFont());
         return area;

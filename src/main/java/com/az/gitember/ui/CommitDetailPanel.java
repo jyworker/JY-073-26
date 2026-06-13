@@ -63,6 +63,7 @@ public class CommitDetailPanel extends JPanel {
     private final RSyntaxTextArea diffArea;
     private final SearchBar searchBar;
     private final JTabbedPane tabbedPane;
+    private String rawDiffFullContent;
 
     private ScmRevisionInformation currentRevision;
 
@@ -122,6 +123,11 @@ public class CommitDetailPanel extends JPanel {
         diffArea.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
         diffArea.setCodeFoldingEnabled(false);
         diffArea.setAntiAliasingEnabled(true);
+        diffArea.setBracketMatchingEnabled(false);
+        diffArea.setAnimateBracketMatching(false);
+        diffArea.setPaintTabLines(false);
+        diffArea.setMarkOccurrences(false);
+        diffArea.setHyperlinksEnabled(false);
         SyntaxStyleUtil.applyTheme(diffArea);
         diffArea.setFont(SyntaxStyleUtil.monoFont());  // after theme so settings font size is applied
 
@@ -647,9 +653,15 @@ public class CommitDetailPanel extends JPanel {
             @Override
             protected void done() {
                 try {
-                    diffArea.setText(get());
+                    String full = get();
+                    rawDiffFullContent = full;
+                    LongLineOptimizer.TruncationResult trunc = LongLineOptimizer.truncateLongLines(full);
+                    LongLineOptimizer.applyOptimizations(diffArea, trunc);
+                    diffArea.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
+                    SyntaxStyleUtil.applyTheme(diffArea);
+                    diffArea.setFont(SyntaxStyleUtil.monoFont());
                     diffArea.setCaretPosition(0);
-                    applyDiffHighlights();
+                    applyDiffHighlights(trunc.displayText.split("\n", -1));
                 } catch (Exception e) {
                     diffArea.setText("Error loading diff");
                 }
@@ -658,12 +670,12 @@ public class CommitDetailPanel extends JPanel {
         worker.execute();
     }
 
-    private void applyDiffHighlights() {
+    private void applyDiffHighlights(String[] lines) {
         diffArea.removeAllLineHighlights();
+        if (lines == null) lines = diffArea.getText().split("\n", -1);
         Color addedColor = SyntaxStyleUtil.addedBg();
         Color deletedColor = SyntaxStyleUtil.deletedBg();
         Color hunkColor = SyntaxStyleUtil.changedBg();
-        String[] lines = diffArea.getText().split("\n", -1);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             try {
@@ -681,14 +693,19 @@ public class CommitDetailPanel extends JPanel {
         }
     }
 
+    private void applyDiffHighlights() {
+        applyDiffHighlights(null);
+    }
+
     private void saveDiff() {
-        if (diffArea.getText().isBlank()) return;
+        String content = rawDiffFullContent != null ? rawDiffFullContent : diffArea.getText();
+        if (content == null || content.isBlank()) return;
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Save diff");
         if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
                 java.nio.file.Files.writeString(
-                        chooser.getSelectedFile().toPath(), diffArea.getText());
+                        chooser.getSelectedFile().toPath(), content);
             } catch (Exception e) {
                 log.log(Level.WARNING, "Failed to save diff", e);
                 JOptionPane.showMessageDialog(this,
